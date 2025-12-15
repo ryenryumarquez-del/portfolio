@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import Window from '../OS/Window';
 import { useAudio } from '../../hooks/useAudio';
+import { supabase } from '../../lib/supabaseClient';
 
 const Terminal = ({ onClose, ...props }) => {
   const [history, setHistory] = useState([
@@ -32,6 +33,7 @@ const Terminal = ({ onClose, ...props }) => {
           " cls        - clear screen",
           " date       - show date",
           " about      - about me",
+          " skills     - list skills",
           " contact    - contact info",
           " db <cmd>   - database query",
           " exit       - close terminal"
@@ -39,33 +41,98 @@ const Terminal = ({ onClose, ...props }) => {
         break;
 
       case "dir":
-        output = [
-          " Volume in drive C has no label.",
-          " Directory of C:\\Projects",
-          "",
-          " <DIR>   Project_Alpha",
-          " <DIR>   Project_Beta",
-          "         2 File(s)"
-        ];
+        try {
+          const { data: projects, error } = await supabase.from('projects').select('*');
+          if (error) throw error;
+
+          output = [
+            " Volume in drive C has no label.",
+            " Directory of C:\\Projects",
+            ""
+          ];
+
+          if (projects && projects.length > 0) {
+            projects.forEach(project => {
+              output.push(` <DIR>   ${project.title || project.name || 'Unnamed Project'}`);
+            });
+            output.push(`         ${projects.length} File(s)`);
+          } else {
+            output.push("         (no projects found)");
+          }
+        } catch (err) {
+          output = ["DB ERROR: Failed to fetch projects."];
+        }
         break;
 
       case "about":
-        output = [
-          "ABOUT ME:",
-          " I build retro interfaces & creative web apps.",
-          " This portfolio simulates Windows 98 elements.",
-          " More projects coming soon!"
-        ];
+        try {
+          const { data: aboutData, error } = await supabase.from('site_content').select('*').eq('section_name', 'about').single();
+          if (error) throw error;
+
+          output = [
+            "ABOUT ME:"
+          ];
+
+          if (aboutData && aboutData.content) {
+            // Split content by newlines and add each line
+            const lines = aboutData.content.split('\n');
+            lines.forEach(line => {
+              output.push(` ${line.trim()}`);
+            });
+          } else {
+            output.push(" (no about content found)");
+          }
+        } catch (err) {
+          output = ["DB ERROR: Failed to fetch about content."];
+        }
+        break;
+
+      case "skills":
+        try {
+          const { data: skills, error } = await supabase.from('skills').select('*');
+          if (error) throw error;
+
+          output = [
+            "SKILLS:"
+          ];
+
+          if (skills && skills.length > 0) {
+            skills.forEach(skill => {
+              if (skill.name) {
+                const level = skill.level ? ` (${skill.level})` : '';
+                output.push(` ${skill.name}${level}`);
+              }
+            });
+          } else {
+            output.push(" (no skills found)");
+          }
+        } catch (err) {
+          output = ["DB ERROR: Failed to fetch skills."];
+        }
         break;
 
       case "contact":
-        output = [
-          "CONTACT:",
-          " Email: your@email.com",
-          " GitHub: https://github.com/yourname",
-          " Portfolio: https://yourwebsite.com",
-          " Feel free to reach out!"
-        ];
+        try {
+          const { data: contacts, error } = await supabase.from('contacts').select('*');
+          if (error) throw error;
+
+          output = [
+            "CONTACT:"
+          ];
+
+          if (contacts && contacts.length > 0) {
+            contacts.forEach(contact => {
+              if (contact.type && contact.value) {
+                output.push(` ${contact.type}: ${contact.value}`);
+              }
+            });
+            output.push(" Feel free to reach out!");
+          } else {
+            output.push(" (no contact info found)");
+          }
+        } catch (err) {
+          output = ["DB ERROR: Failed to fetch contact info."];
+        }
         break;
 
       case "date":
@@ -81,15 +148,34 @@ const Terminal = ({ onClose, ...props }) => {
         return;
 
       default:
-        if (lower.startsWith("db")) {
+        if (lower.startsWith("db ")) {
           try {
-            const res = await fetch(`/api/terminal?cmd=${encodeURIComponent(cmd)}`);
-            const data = await res.json();
+            const dbCmd = cmd.slice(3).trim(); // Remove "db " prefix
 
-            if (data.error) output = [`DB ERROR: ${data.error}`];
-            else output = data.result || ["(no data)"];
+            // Simple parser for basic queries like "select * from projects"
+            const selectMatch = dbCmd.match(/^select\s+\*\s+from\s+(\w+)$/i);
+            if (selectMatch) {
+              const table = selectMatch[1];
+              const { data, error } = await supabase.from(table).select('*');
+              if (error) throw error;
+
+              if (data && data.length > 0) {
+                output = [`Query result (${data.length} rows):`];
+                // Display first few rows as JSON strings
+                data.slice(0, 5).forEach((row, i) => {
+                  output.push(`  Row ${i + 1}: ${JSON.stringify(row)}`);
+                });
+                if (data.length > 5) {
+                  output.push(`  ... and ${data.length - 5} more rows`);
+                }
+              } else {
+                output = ["(no data)"];
+              }
+            } else {
+              output = ["DB ERROR: Unsupported query. Try 'db select * from <table>'"];
+            }
           } catch (err) {
-            output = ["DB ERROR: Failed to reach backend."];
+            output = [`DB ERROR: ${err.message || 'Query failed'}`];
           }
         } else {
           output = [`'${cmd}' is not recognized as an internal or external command.`];
